@@ -1,0 +1,501 @@
+API/routers/models.py
+"""Эндпоинты для управления моделями (реестр, информация)."""
+
+from fastapi import APIRouter, HTTPException
+
+from API.schemas.predict import ModelInfo, ModelListResponse
+from API.services.model_registry import available_models, get_model
+
+router = APIRouter(prefix="/models", tags=["models"])
+
+
+
+
+@router.get("", response_model=ModelListResponse, summary="Список доступных моделей")
+def list_models() -> ModelListResponse:
+    models = [
+        ModelInfo(
+            name=name,
+            family=_family_of(name),
+            description=_describe(name),
+        )
+        for name in available_models()
+    ]
+    return ModelListResponse(models=models)
+
+
+@router.get("/{model_name}", response_model=ModelInfo, summary="Информация о модели")
+def get_model_info(model_name: str) -> ModelInfo:
+    if model_name not in available_models():
+        raise HTTPException(status_code=404, detail=f"Модель '{model_name}' не найдена")
+    return ModelInfo(
+        name=model_name,
+        family=_family_of(model_name),
+        description=_describe(model_name),
+    )
+
+
+def _family_of(name: str) -> str:
+    if name == "credit_scoring_mlp":
+        return "torch"
+    return "sklearn"
+
+
+def _describe(name: str) -> str:
+    descriptions = {
+        "logistic_regression": (
+            "Логистическая регрессия (sklearn) для кредитного скоринга. "
+            "Признаки: колонки cs-training.csv без SeriousDlqin2yrs."
+        ),
+        "random_forest": (
+            "Случайный лес (sklearn) для кредитного скоринга. "
+            "Признаки: колонки cs-training.csv без SeriousDlqin2yrs."
+        ),
+        "credit_scoring_mlp": (
+            "Многослойный перцептрон (PyTorch, CreditScoringMLP) для кредитного скоринга."
+        ),
+    }
+    return descriptions.get(name, "")
+
+
+API/routers/predict.py
+"""Эндпоинты предсказания."""
+
+from fastapi import APIRouter, HTTPException
+
+import numpy as np
+
+from API.schemas.predict import (
+    PredictRequest,
+    PredictBatchRequest,
+    PredictionResult,
+    BatchPredictionResult,
+)
+from API.services.model_registry import available_models, get_model
+
+router = APIRouter(prefix="/predict", tags=["predict"])
+
+
+def _load_model(model_name: str):
+    if model_name not in available_models():
+        raise HTTPException(
+            status_code=404,
+            detail=f"Модель '{model_name}' не найдена. Доступны: {available_models()}",
+        )
+    try:
+        return get_model(model_name)
+    except Exception as exc:  # pragma: no cover - ошибки загрузки
+        raise HTTPException(status_code=500, detail=f"Ошибка загрузки модели: {exc}") from exc
+
+
+@router.post("/{model_name}", response_model=PredictionResult, summary="Предсказание по одной записи")
+def predict_one(model_name: str, req: PredictRequest) -> PredictionResult:
+    model = _load_model(model_name)
+    X = np.asarray([req.features], dtype=np.float32)
+    try:
+        prob = float(model.predict_proba(X)[0])
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return PredictionResult(
+        model=model_name,
+        probability=prob,
+        prediction=1 if prob >= 0.5 else 0,
+    )
+
+
+@router.post("/{model_name}/batch", response_model=BatchPredictionResult, summary="Предсказание по батчу записей")
+def predict_batch(model_name: str, req: PredictBatchRequest) -> BatchPredictionResult:
+    model = _load_model(model_name)
+    X = np.asarray(req.features, dtype=np.float32)
+    try:
+        probs = model.predict_proba(X)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return BatchPredictionResult(
+        model=model_name,
+        probabilities=[float(p) for p in probs],
+        predictions=[1 if p >= 0.5 else 0 for p in probs],
+    )
+
+API/schemas/predict.py
+"""Схемы для эндпоинтов предсказания."""
+
+from pydantic import BaseModel, Field, field_validator
+
+from API.config import N_FEATURES
+
+
+class PredictRequest(BaseModel):
+    """Запрос на предсказание для одной записи.
+
+    features — список признаков строго фиксированной длины (N_FEATURES).
+    Порядок признаков должен совпадать с порядком, использованным при обучении:
+    колонки cs-training.csv без целевой переменной SeriousDlqin2yrs.
+    """
+
+    features: list[float] = Field(
+        ...,
+        min_length=N_FEATURES,
+        max_length=N_FEATURES,
+        description=f"Список из {N_FEATURES} признаков",
+    )
+
+    @field_validator("features")
+    @classmethod
+    def check_finite(cls, v: list[float]) -> list[float]:
+        import math
+
+        if not all(math.isfinite(x) for x in v):
+            raise ValueError("Все признаки должны быть конечными числами")
+        return v
+
+
+class PredictBatchRequest(BaseModel):
+    """Запрос на предсказание для нескольких записей сразу."""
+
+    features: list[list[float]] = Field(
+        ...,
+        min_length=1,
+        description="Список записей, каждая длиной N_FEATURES",
+    )
+
+    @field_validator("features")
+    @classmethod
+    def check_shapes(cls, v: list[list[float]]) -> list[list[float]]:
+        import math
+
+        for row in v:
+            if len(row) != N_FEATURES:
+                raise ValueError(
+                    f"Каждая запись должна содержать {N_FEATURES} признаков, "
+                    f"получено {len(row)}"
+                )
+            if not all(math.isfinite(x) for x in row):
+                raise ValueError("Все признаки должны быть конечными числами")
+        return v
+
+
+class ModelInfo(BaseModel):
+    """Информация о зарегистрированной модели."""
+
+    name: str
+    family: str  # "sklearn" | "torch"
+    description: str = ""
+
+
+class ModelListResponse(BaseModel):
+    models: list[ModelInfo]
+
+
+class PredictionResult(BaseModel):
+    """Результат предсказания для одной записи."""
+
+    model: str
+    probability: float = Field(..., ge=0.0, le=1.0)
+    prediction: int = Field(..., ge=0, le=1)
+
+
+class BatchPredictionResult(BaseModel):
+    model: str
+    probabilities: list[float]
+    predictions: list[int]
+
+API/config.py
+"""Настройки REST API приложения."""
+
+from pathlib import Path
+
+# Корневая директория проекта (на уровень выше API/)
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+# Папка с моделями (обучение/архитектуры)
+MODELS_DIR = BASE_DIR / "models"
+
+# Папка для сохранённых (обученных) артефактов моделей
+ARTIFACTS_DIR = BASE_DIR / "API" / "artifacts"
+
+# Куда класть загруженные из cs-training.csv бандлы
+BUNDLES_DIR = ARTIFACTS_DIR / "bundles"
+
+# Данные для обучения (используются для демо-загрузки моделей)
+TRAIN_CSV = MODELS_DIR / "GiveMeSomeCredit" / "cs-training.csv"
+
+# Число признаков, которое ожидают модели (после обработки в training.py)
+N_FEATURES = 10
+
+# Бюджет на шум/переменные в исходном запросе не нужен — оставляем структуру чистым.
+def ensure_dirs() -> None:
+    """Гарантирует наличие служебных директорий."""
+    BUNDLES_DIR.mkdir(parents=True, exist_ok=True)
+
+API/main.py
+"""REST API приложение для работы с ML-моделями из папки models/.
+
+Запуск:
+    uvicorn API.main:app --reload
+
+Документация (Swagger): http://127.0.0.1:8000/docs
+"""
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from API.config import ensure_dirs
+from API.routers import models, predict
+from API.services import adapters  # noqa: F401  (регистрирует модели в реестре)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    ensure_dirs()
+    yield
+
+
+app = FastAPI(
+    title="Credit Scoring ML API",
+    description=(
+        "REST API для взаимодействия с ML-моделями из папки models/.\n\n"
+        "Доступные модели: logistic_regression, random_forest, credit_scoring_mlp.\n"
+        "Каждая запись — 10 признаков (колонки cs-training.csv без SeriousDlqin2yrs)."
+    ),
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+# CORS — чтобы фронтенды могли обращаться к API
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Монтируем роутеры
+app.include_router(models.router)
+app.include_router(predict.router)
+
+
+@app.get("/", tags=["health"], summary="Проверка работоспособности")
+def root():
+    from API.services.model_registry import available_models
+
+    return {
+        "status": "ok",
+        "message": "Credit Scoring ML API",
+        "available_models": available_models(),
+    }
+
+
+@app.get("/health", tags=["health"], summary="Healthcheck")
+def health():
+    return {"status": "ok"}
+
+
+API/services/adapters.py
+"""Адаптеры, связывающие модели из папки models/ с REST API.
+
+Каждый адаптер:
+  - знает, как загрузить обученную модель из артефактов;
+  - реализует predict_proba(X) -> np.ndarray вероятностей класса 1;
+  - при отсутствии артефактов умеет поднять модель на демо-данных
+    (models/GiveMeSomeCredit/cs-training.csv), чтобы API сразу работало.
+"""
+
+from __future__ import annotations
+
+import joblib
+import numpy as np
+from pathlib import Path
+
+from API.config import ARTIFACTS_DIR, TRAIN_CSV, N_FEATURES
+from API.services.model_registry import register
+
+
+# --------------------------------------------------------------------------
+# Общие утилиты загрузки артефактов
+# --------------------------------------------------------------------------
+
+def _artifact_path(model_name: str) -> Path:
+    return ARTIFACTS_DIR / f"{model_name}.joblib"
+
+
+def _load_or_train_sklearn(model_name: str) -> tuple:
+    """Возвращает (модель, imputer, scaler) — обученные или загруженные."""
+    artifact = _artifact_path(model_name)
+    if artifact.exists():
+        bundle = joblib.load(artifact)
+        return bundle["model"], bundle["imputer"], bundle["scaler"]
+
+    # Демо-обучение: строим пайплайн на данных GiveMeSomeCredit
+    from models.training import load_and_prepare
+
+    X_train, _X_val, y_train, _y_val, imputer, scaler = load_and_prepare(TRAIN_CSV)
+    if model_name == "logistic_regression":
+        from models.alg_ML.alg_ML import model_lg_regres as model
+    elif model_name == "random_forest":
+        from models.alg_ML.alg_ML import model_rand_tree as model
+    else:
+        raise ValueError(f"Неизвестная sklearn-модель: {model_name}")
+
+    model.fit(X_train, y_train)
+    _save_bundle(model_name, model, imputer, scaler)
+    return model, imputer, scaler
+
+
+def _save_bundle(model_name: str, model, imputer, scaler) -> None:
+    artifact = _artifact_path(model_name)
+    artifact.parent.mkdir(parents=True, exist_ok=True)
+    joblib.dump(
+        {"model": model, "imputer": imputer, "scaler": scaler},
+        artifact,
+    )
+
+
+class _SklearnAdapter:
+    """Адаптер для моделей scikit-learn (логистическая регрессия, случайный лес)."""
+
+    name: str
+
+    def __init__(self, name: str):
+        self.name = name
+        self._model, self._imputer, self._scaler = None, None, None
+
+    def _ensure_loaded(self):
+        if self._model is None:
+            self._model, self._imputer, self._scaler = _load_or_train_sklearn(self.name)
+
+    def predict_proba(self, X: np.ndarray) -> np.ndarray:
+        self._ensure_loaded()
+        X = np.asarray(X, dtype=np.float32)
+        if X.ndim == 1:
+            X = X.reshape(1, -1)
+        if X.shape[1] != N_FEATURES:
+            raise ValueError(f"Ожидается {N_FEATURES} признаков, получено {X.shape[1]}")
+        X = self._imputer.transform(X)
+        X = self._scaler.transform(X)
+        return self._model.predict_proba(X)[:, 1]
+
+
+class _TorchMLPAdapter:
+    """Адаптер для CreditScoringMLP (PyTorch)."""
+
+    name: str
+
+    def __init__(self, name: str, weights_path: str | None = None):
+        self.name = name
+        self._weights_path = weights_path
+        self._model, self._imputer, self._scaler = None, None, None
+
+    def _ensure_loaded(self):
+        if self._model is not None:
+            return
+
+        import torch
+
+        from models.CreditScoringMLP.CreditScoringMLP import CreditScoringMLP
+        from models.training import load_and_prepare, predict_proba, train_model
+
+        # Артефакт с весами MLP
+        if self._weights_path and Path(self._weights_path).exists():
+            state = torch.load(self._weights_path, map_location="cpu")
+            self._model = CreditScoringMLP(n_features=N_FEATURES)
+            self._model.load_state_dict(state)
+            # imputer/scaler берём из sklearn-бандла (они общие для данных)
+            bundle = joblib.load(_artifact_path("logistic_regression"))
+            self._imputer = bundle["imputer"]
+            self._scaler = bundle["scaler"]
+            return
+
+        # Демо-обучение MLP (дёшево, чтобы API сразу работало)
+        X_train, X_val, y_train, y_val, imputer, scaler = load_and_prepare(TRAIN_CSV)
+        model, _auc = train_model(X_train, y_train, X_val, y_val, epochs=5)
+        self._model = model
+        self._imputer, self._scaler = imputer, scaler
+
+        # Сохраняем веса, чтобы не переобучать при каждом запуске
+        weights = ARTIFACTS_DIR / f"{self.name}.pt"
+        weights.parent.mkdir(parents=True, exist_ok=True)
+        torch.save(model.state_dict(), weights)
+
+    def predict_proba(self, X: np.ndarray) -> np.ndarray:
+        self._ensure_loaded()
+        import torch
+
+        from models.training import predict_proba as _torch_predict
+
+        X = np.asarray(X, dtype=np.float32)
+        if X.ndim == 1:
+            X = X.reshape(1, -1)
+        if X.shape[1] != N_FEATURES:
+            raise ValueError(f"Ожидается {N_FEATURES} признаков, получено {X.shape[1]}")
+        X = self._imputer.transform(X)
+        X = self._scaler.transform(X).astype(np.float32)
+        return _torch_predict(self._model, X)
+
+
+# --------------------------------------------------------------------------
+# Регистрация моделей
+# --------------------------------------------------------------------------
+
+register("logistic_regression", lambda: _SklearnAdapter("logistic_regression"))
+register("random_forest", lambda: _SklearnAdapter("random_forest"))
+register("credit_scoring_mlp", lambda: _TorchMLPAdapter("credit_scoring_mlp"))
+
+API/services/model_registry.py
+"""Реестр зарегистрированных моделей.
+
+Модели регистрируются по имени. Каждая модель должна реализовывать
+интерфейс predict_proba(X: np.ndarray) -> np.ndarray (вероятности класса 1).
+
+Сюда удобно подключать новые модели из папки models/ — достаточно
+написать тонкую обёртку (adapter) и зарегистрировать её здесь.
+"""
+
+from __future__ import annotations
+
+from typing import Callable, Protocol
+
+import numpy as np
+
+
+class ModelAdapter(Protocol):
+    """Контракт, которому должна удовлетворять модель для API."""
+
+    name: str
+
+    def predict_proba(self, X: np.ndarray) -> np.ndarray:
+        """Возвращает вероятности положительного класса для каждой записи."""
+        ...
+
+
+# Реестр: имя -> фабрика/загрузчик модели
+_REGISTRY: dict[str, Callable[[], ModelAdapter]] = {}
+
+
+def register(name: str, factory: Callable[[], ModelAdapter]) -> None:
+    """Регистрирует модель с именем name."""
+    _REGISTRY[name] = factory
+
+
+def available_models() -> list[str]:
+    return sorted(_REGISTRY.keys())
+
+
+def get_model(name: str) -> ModelAdapter:
+    """Возвращает экземпляр модели (загружает при первом обращении)."""
+    if name not in _REGISTRY:
+        raise KeyError(f"Модель '{name}' не зарегистрирована. Доступны: {available_models()}")
+    return _REGISTRY[name]()
+
+API/requirements.txt
+fastapi>=0.110
+uvicorn[standard]>=0.29
+pydantic>=2.6
+numpy>=1.26
+pandas>=2.2
+scikit-learn>=1.4
+torch>=2.2
+joblib>=1.3
