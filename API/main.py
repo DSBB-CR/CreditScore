@@ -47,7 +47,8 @@ app.add_middleware(
 
 # Монтируем роутеры
 app.include_router(models.router)
-app.include_router(predict.router)
+app.include_router(predict.predict_router)
+app.include_router(predict.advisor_router)
 
 
 # ---------------------------------------------------------------------------

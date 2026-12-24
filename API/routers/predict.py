@@ -1,24 +1,24 @@
-"""Эндпоинты предсказания."""
-
 from fastapi import APIRouter, HTTPException
-
 import numpy as np
 
 from API.schemas.predict import (
-    PredictRequest,
-    PredictBatchRequest,
-    PredictionResult,
-    BatchPredictionResult,
+    PredictRequest, PredictBatchRequest, PredictionResult, BatchPredictionResult,
 )
 from API.services.model_registry import available_models, get_model
-
 from ..ai.llm_server import GMSCFeatures, CreditAdvisorService, AdvisorResponse
 
-router = APIRouter(prefix="/api", tags=["advisor"])
+advisor_router = APIRouter(tags=["advisor"])
+predict_router = APIRouter(prefix="/predict", tags=["predict"])
 
 _advisor = CreditAdvisorService()
 
-router = APIRouter(prefix="/predict", tags=["predict"])
+
+@advisor_router.post("/advise", response_model=AdvisorResponse)
+async def advise_credit(features: GMSCFeatures):
+    try:
+        return _advisor.advise(features)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"GigaChat error: {e}")
 
 
 def _load_model(model_name: str):
@@ -33,7 +33,7 @@ def _load_model(model_name: str):
         raise HTTPException(status_code=500, detail=f"Ошибка загрузки модели: {exc}") from exc
 
 
-@router.post("/advise", response_model=AdvisorResponse)
+@advisor_router.post("/advise", response_model=AdvisorResponse)
 async def advise_credit(features: GMSCFeatures):
     """Получить рекомендации по улучшению кредитного рейтинга"""
     try:
@@ -42,7 +42,7 @@ async def advise_credit(features: GMSCFeatures):
         raise HTTPException(status_code=502, detail=f"GigaChat error: {e}")
 
 
-@router.post("/{model_name}", response_model=PredictionResult, summary="Предсказание по одной записи")
+@predict_router.post("/{model_name}", response_model=PredictionResult, summary="Предсказание по одной записи")
 def predict_one(model_name: str, req: PredictRequest) -> PredictionResult:
     model = _load_model(model_name)
     X = np.asarray([req.features], dtype=np.float32)
@@ -57,7 +57,7 @@ def predict_one(model_name: str, req: PredictRequest) -> PredictionResult:
     )
 
 
-@router.post("/{model_name}/batch", response_model=BatchPredictionResult, summary="Предсказание по батчу записей")
+@predict_router.post("/{model_name}/batch", response_model=BatchPredictionResult, summary="Предсказание по батчу записей")
 def predict_batch(model_name: str, req: PredictBatchRequest) -> BatchPredictionResult:
     model = _load_model(model_name)
     X = np.asarray(req.features, dtype=np.float32)

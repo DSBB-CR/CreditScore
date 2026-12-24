@@ -35,6 +35,21 @@ const FEATURES = [
     hint: "Без самого заёмщика", group: "person", min: 0, max: 50, step: "1", def: 1 },
 ];
 
+/* Имена полей GMSCFeatures (Pydantic) в том же порядке, что FEATURES.
+   Отправляются в POST /advise. */
+const ADVISE_FIELDS = [
+  "RevolvingUtilizationOfUnsecuredLines",
+  "age",
+  "NumberOfTime30_59DaysPastDueNotWorse",
+  "DebtRatio",
+  "MonthlyIncome",
+  "NumberOfOpenCreditLinesAndLoans",
+  "NumberOfTimes90DaysLate",
+  "NumberRealEstateLoansOrLines",
+  "NumberOfTime60_89DaysPastDueNotWorse",
+  "NumberOfDependents",
+];
+
 const GROUPS = [
   { id: "person",  title: "Заёмщик" },
   { id: "finance", title: "Финансы" },
@@ -112,14 +127,12 @@ function renderForm() {
         <div class="field ${f.wide ? "field-wide" : ""}">
           <label for="f${f.i}">
             <span>${esc(f.label)}</span>
-            <span class="idx" title="Позиция в списке features">#${f.i}</span>
           </label>
           <input id="f${f.i}" type="number" inputmode="decimal"
                  min="${f.min}" max="${f.max}" step="${f.step}"
                  value="${f.def}" required
                  title="${esc(f.key)}">
           <span class="hint">${esc(f.hint)}</span>
-          <span class="sub">${esc(f.key)}</span>
         </div>`)
       .join("");
     return `<div class="group"><p class="group-title">${esc(g.title)}</p><div class="fields">${fields}</div></div>`;
@@ -376,21 +389,123 @@ function renderChart(results) {
   animateWithin(chart);
 }
 
-function renderJSON(body, results) {
-  const dump = {
-    request: {
+/* ---------------- Советы LLM (GigaChat /advise) ---------------- */
+
+function resetAdvice() {
+  const e = (id) => document.getElementById(id);
+  if (e("advice-empty"))   e("advice-empty").classList.remove("hidden");
+  if (e("advice-loading")) e("advice-loading").classList.add("hidden");
+  if (e("advice-content")) { e("advice-content").classList.add("hidden"); e("advice-content").innerHTML = ""; }
+  if (e("advice-error"))   { e("advice-error").classList.add("hidden"); e("advice-error").textContent = ""; }
+  if (e("advice-badge"))   e("advice-badge").classList.add("hidden");
+}
+
+function adviceImpactClass(impact) {
+  const v = String(impact || "").toLowerCase();
+  if (v === "high" || v === "высокий") return "impact-high";
+  if (v === "medium" || v === "средний") return "impact-medium";
+  if (v === "low" || v === "низкий") return "impact-low";
+  return "";
+}
+
+function adviceImpactLabel(impact) {
+  const v = String(impact || "").toLowerCase();
+  if (v === "high" || v === "высокий") return "сильное влияние";
+  if (v === "medium" || v === "средний") return "умеренное влияние";
+  if (v === "low" || v === "низкий") return "слабое влияние";
+  return impact ? String(impact) : "";
+}
+
+function renderAdvice(data) {
+  const contentEl = document.getElementById("advice-content");
+  const loadingEl = document.getElementById("advice-loading");
+  const errorEl   = document.getElementById("advice-error");
+  if (!contentEl) return;
+
+  const summary = data.summary || data.overview || "";
+  const items = data.advice || data.recommendations || data.tips || [];
+  if (!summary && (!items || !items.length)) {
+    if (loadingEl) loadingEl.classList.add("hidden");
+    if (errorEl) { errorEl.classList.remove("hidden"); errorEl.textContent = "Нейросеть вернула пустой ответ."; }
+    return;
+  }
+
+  const parts = [];
+  if (summary) parts.push(`<div class="advice-summary">${esc(summary)}</div>`);
+
+  if (items.length) {
+    parts.push(`<ul class="advice-list">${items.map((it, i) => {
+      const title = it.title || it.name || it.heading || "";
+      const text = it.text || it.description || it.body || "";
+      const impact = it.impact || it.priority || "";
+      const cls = adviceImpactClass(impact);
+      const lbl = adviceImpactLabel(impact);
+      return `
+        <li class="advice-item">
+          <span class="advice-num">${i + 1}</span>
+          <div class="advice-body">
+            ${title ? `<div class="advice-title">${esc(title)}</div>` : ""}
+            ${text ? `<div class="advice-text">${esc(text)}</div>` : ""}
+            ${lbl ? `<span class="advice-impact ${cls}">${esc(lbl)}</span>` : ""}
+          </div>
+        </li>`;
+    }).join("")}</ul>`);
+  }
+
+  parts.push(`<p class="advice-disclaimer">Советы сгенерированы моделью GigaChat и носят рекомендательный характер.</p>`);
+
+  contentEl.innerHTML = parts.join("");
+  contentEl.classList.remove("hidden");
+  if (loadingEl) loadingEl.classList.add("hidden");
+  const badge = document.getElementById("advice-badge");
+  if (badge && data.model) {
+    badge.textContent = data.model;
+    badge.classList.remove("hidden");
+  }
+}
+
+async function loadAdvice(features, results) {
+  resetAdvice();
+  const emptyEl = document.getElementById("advice-empty");
+  const loadEl  = document.getElementById("advice-loading");
+  const errEl   = document.getElementById("advice-error");
+  if (emptyEl) emptyEl.classList.add("hidden");
+  if (loadEl)  loadEl.classList.remove("hidden");
+
+  /* Плоский объект под GMSCFeatures (имена = поля Pydantic-модели). */
+  const body = {};
+  features.forEach((v, i) => {
+    const key = ADVISE_FIELDS[i];
+    if (key) body[key] = v;
+  });
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 120000);
+  try {
+    const res = await fetch(API_BASE + "/advise", {
       method: "POST",
-      endpoints: results.map((r) => "/predict/" + r.name),
-      body,
-    },
-    responses: Object.fromEntries(results.map((r) => [
-      r.name,
-      r.ok
-        ? { probability: r.probability, prediction: r.prediction, time_ms: r.ms }
-        : { error: r.error },
-    ])),
-  };
-  $("#json-dump").textContent = JSON.stringify(dump, null, 2);
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(formatDetail(data && data.detail) || "HTTP " + res.status);
+    renderAdvice(data);
+  } catch (err) {
+    if (loadEl) loadEl.classList.add("hidden");
+    if (errEl) {
+      errEl.classList.remove("hidden");
+      if (err.name === "AbortError") {
+        errEl.textContent = "Таймаут 120 с — нейросеть не успела ответить. Попробуй повторить оценку.";
+      } else if (err instanceof TypeError) {
+        errEl.textContent = "Сеть недоступна: проверь, что API запущен.";
+      } else {
+        errEl.textContent = "Не удалось получить советы: " + err.message;
+      }
+    }
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /* ---------------- Отправка формы ---------------- */
@@ -427,7 +542,11 @@ async function onSubmit(e) {
     <p>Опрошено моделей: ${names.length}. Первый запрос может занять время.</p></div>`;
   $("#model-cards").innerHTML = names.map(loadingCard).join("");
   $("#chart").innerHTML = "";
-  $("#json-dump").textContent = "";
+  resetAdvice();
+  const emptyEl = document.getElementById("advice-empty");
+  const loadEl  = document.getElementById("advice-loading");
+  if (emptyEl) emptyEl.classList.add("hidden");
+  if (loadEl)  loadEl.classList.remove("hidden");
 
   const results = await Promise.all(names.map(async (name) => {
     try {
@@ -442,7 +561,7 @@ async function onSubmit(e) {
 
   renderSummary(results);
   renderChart(results);
-  renderJSON(body, results);
+  loadAdvice(features, results);
   state.busy = false;
   setButtonBusy(false);
 }

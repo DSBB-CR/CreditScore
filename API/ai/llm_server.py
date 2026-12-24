@@ -1,156 +1,195 @@
+"""GigaChat-советник по кредитному рейтингу (через официальный SDK gigachat).
+
+Ключи читаются из .env (корень проекта):
+    GIGACHAT_CREDENTIALS=<Authorization Key из личного кабинета>
+    GIGACHAT_SCOPE=GIGACHAT_API_PERS
+    GIGACHAT_VERIFY_SSL_CERTS=false
+    GIGACHAT_MODEL=GigaChat
+    GIGACHAT_TIMEOUT=120
+
+Установка SDK:
+    pip install gigachat
 """
-Сервис генерации рекомендаций по кредитному рейтингу.
-Принимает 10 признаков GMSC, возвращает структурированные рекомендации.
-"""
-from typing import Optional
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+from typing import List, Optional
+
+from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
-from .llm_client import GigaChatClient, GigaChatConfig
+from gigachat import GigaChat
+from gigachat.models import Chat, Messages, MessagesRole
+
+# --- .env: корень проекта (на два уровня выше API/ai/) ---
+_BASE_DIR = Path(__file__).resolve().parents[2]
+load_dotenv(_BASE_DIR / ".env")
+load_dotenv()
+
+REQUIRED_KEY_VARS = ("GIGACHAT_CREDENTIALS", "GIGACHAT_AUTHORIZATION_KEY", "GIGACHAT_KEY")
 
 
+def _get_credentials() -> str:
+    """Достаёт Authorization Key из окружения с понятной ошибкой при отсутствии."""
+    for name in REQUIRED_KEY_VARS:
+        val = (os.getenv(name) or "").strip()
+        if val:
+            if val.lower().startswith("basic "):
+                val = val[6:].strip()
+            if val:
+                return val
+    raise RuntimeError(
+        "GigaChat: не найден Authorization Key. Добавь в .env строку "
+        "GIGACHAT_CREDENTIALS=<ключ из личного кабинета> и перезапусти сервер."
+    )
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    v = os.getenv(name)
+    if v is None:
+        return default
+    return v.strip().lower() in ("1", "true", "yes", "on")
+
+
+# ---------------------------------------------------------------------------
+# Схемы
+# ---------------------------------------------------------------------------
 
 class GMSCFeatures(BaseModel):
-    """10 признаков из датасета GiveMeSomeCredit"""
-    RevolvingUtilizationOfUnsecuredLines: float = Field(
-        ..., description="Коэффициент использования возобновляемых кредитных линий (0-1+)"
-    )
-    age: int = Field(..., description="Возраст")
-    NumberOfTime30_59DaysPastDueNotWorse: int = Field(
-        ..., description="Количество просрочек 30-59 дней за 2 года"
-    )
-    DebtRatio: float = Field(..., description="Отношение долга к доходу")
-    MonthlyIncome: Optional[float] = Field(None, description="Ежемесячный доход")
-    NumberOfOpenCreditLinesAndLoans: int = Field(
-        ..., description="Количество открытых кредитных линий"
-    )
-    NumberOfTimes90DaysLate: int = Field(..., description="Количество просрочек 90+ дней")
-    NumberRealEstateLoansOrLines: int = Field(
-        ..., description="Количество ипотечных кредитов"
-    )
-    NumberOfTime60_89DaysPastDueNotWorse: int = Field(
-        ..., description="Количество просрочек 60-89 дней"
-    )
-    NumberOfDependents: Optional[int] = Field(None, description="Количество иждивенцев")
+    """Признаки заёмщика (имена как в колонках cs-training.csv, дефисы → '_')."""
+
+    RevolvingUtilizationOfUnsecuredLines: float = Field(..., ge=0)
+    age: float = Field(..., ge=0)
+    NumberOfTime30_59DaysPastDueNotWorse: float = Field(..., ge=0)
+    DebtRatio: float = Field(..., ge=0)
+    MonthlyIncome: Optional[float] = Field(default=0.0, ge=0)
+    NumberOfOpenCreditLinesAndLoans: float = Field(..., ge=0)
+    NumberOfTimes90DaysLate: float = Field(..., ge=0)
+    NumberRealEstateLoansOrLines: float = Field(..., ge=0)
+    NumberOfTime60_89DaysPastDueNotWorse: float = Field(..., ge=0)
+    NumberOfDependents: Optional[float] = Field(default=0.0, ge=0)
 
 
-
-
-class Recommendation(BaseModel):
-    """Одна рекомендация"""
-    priority: int = Field(..., ge=1, le=3, description="Приоритет: 1=высокий, 2=средний, 3=низкий")
-    feature: str = Field(..., description="Связанный признак")
-    issue: str = Field(..., description="Текущая проблема")
-    action: str = Field(..., description="Конкретное действие")
-    expected_impact: str = Field(..., description="Ожидаемый эффект")
+class AdviceItem(BaseModel):
+    title: str
+    text: str
+    impact: str = "medium"  # "high" | "medium" | "low"
 
 
 class AdvisorResponse(BaseModel):
-    """Ответ советчика"""
-    risk_level: str = Field(..., description="Уровень риска: low/medium/high")
-    summary: str = Field(..., description="Краткое резюме")
-    recommendations: list[Recommendation] = Field(..., description="Список рекомендаций")
+    summary: str
+    advice: List[AdviceItem]
+    model: str = "GigaChat"
 
 
-
-
-SYSTEM_PROMPT = """Ты — эксперт по кредитному скорингу. На основе 10 признаков заёмщика из датасета GiveMeSomeCredit дай практические рекомендации по улучшению кредитного рейтинга.
-
-Правила:
-1. Анализируй каждый признак в контексте кредитного риска.
-2. Рекомендации должны быть конкретными и выполнимыми (не общие фразы).
-3. Приоритет: 1 = критично, 2 = важно, 3 = желательно.
-4. Учитывай взаимосвязи: например, высокий DebtRatio при низком MonthlyIncome — особенно опасен.
-5. Если MonthlyIncome отсутствует, отметь это как ограничение анализа.
-
-Отвечай строго в формате JSON:
-{
-  "risk_level": "low|medium|high",
-  "summary": "краткое резюме (2-3 предложения)",
-  "recommendations": [
-    {
-      "priority": 1,
-      "feature": "название признака",
-      "issue": "что не так",
-      "action": "что сделать",
-      "expected_impact": "ожидаемый эффект"
-    }
-  ]
-}"""
-
-
-def build_user_prompt(features: GMSCFeatures) -> str:
-    """Собрать пользовательский промпт из 10 признаков"""
-    return f"""Проанализируй следующие 10 признаков заёмщика:
-
-1. RevolvingUtilizationOfUnsecuredLines (использование кредитных линий): {features.RevolvingUtilizationOfUnsecuredLines:.2f}
-2. age (возраст): {features.age}
-3. NumberOfTime30-59DaysPastDueNotWorse (просрочки 30-59 дней): {features.NumberOfTime30_59DaysPastDueNotWorse}
-4. DebtRatio (долг/доход): {features.DebtRatio:.2f}
-5. MonthlyIncome (ежемесячный доход): {features.MonthlyIncome if features.MonthlyIncome is not None else "не указан"}
-6. NumberOfOpenCreditLinesAndLoans (открытые кредитные линии): {features.NumberOfOpenCreditLinesAndLoans}
-7. NumberOfTimes90DaysLate (просрочки 90+ дней): {features.NumberOfTimes90DaysLate}
-8. NumberRealEstateLoansOrLines (ипотечные кредиты): {features.NumberRealEstateLoansOrLines}
-9. NumberOfTime60-89DaysPastDueNotWorse (просрочки 60-89 дней): {features.NumberOfTime60_89DaysPastDueNotWorse}
-10. NumberOfDependents (иждивенцы): {features.NumberOfDependents if features.NumberOfDependents is not None else "не указано"}
-
-Дай рекомендации по улучшению кредитного рейтинга."""
-
-
-
+# ---------------------------------------------------------------------------
+# Сервис
+# ---------------------------------------------------------------------------
 
 class CreditAdvisorService:
-    """Сервис-советчик по кредитному рейтингу"""
 
-    def __init__(self, config: Optional[GigaChatConfig] = None):
-        self.client = GigaChatClient(config)
+    def __init__(self) -> None:
+        self._credentials = _get_credentials()
+        self._scope = os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS")
+        self._model = os.getenv("GIGACHAT_MODEL", "GigaChat-2-lite")
+        self._timeout = float(os.getenv("GIGACHAT_TIMEOUT", "120"))
+        self._verify = _env_bool("GIGACHAT_VERIFY_SSL_CERTS", default=False)
 
-    def advise(self, features: GMSCFeatures) -> AdvisorResponse:
-        """
-        Получить рекомендации по 10 признакам.
-        Использует структурированный вывод GigaChat для гарантии JSON.
-        """
-        messages = [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": build_user_prompt(features)},
-        ]
-
-        response_format = {
-            "type": "json_schema",
-            "schema": {
-                "type": "object",
-                "properties": {
-                    "risk_level": {"type": "string", "enum": ["low", "medium", "high"]},
-                    "summary": {"type": "string"},
-                    "recommendations": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "priority": {"type": "integer", "minimum": 1, "maximum": 3},
-                                "feature": {"type": "string"},
-                                "issue": {"type": "string"},
-                                "action": {"type": "string"},
-                                "expected_impact": {"type": "string"},
-                            },
-                            "required": ["priority", "feature", "issue", "action", "expected_impact"],
-                        },
-                    },
-                },
-                "required": ["risk_level", "summary", "recommendations"],
-            },
-        }
-
-        raw = self.client.chat(
-            messages=messages,
-            temperature=0.3,
-            max_tokens=1500,
-            response_format=response_format,
+        self._client = GigaChat(
+            credentials=self._credentials,
+            scope=self._scope,
+            model=self._model,
+            timeout=self._timeout,
+            verify_ssl_certs=self._verify,
         )
 
+    # ---- Prompt ----
 
-        import json
-        parsed = json.loads(raw)
-        return AdvisorResponse(**parsed)
+    @staticmethod
+    def _build_prompt(f: GMSCFeatures) -> str:
+        return (
+            "Ты — кредитный аналитик. По анкете заёмщика дай практические советы, "
+            "как снизить риск дефолта и повысить шансы на одобрение.\n\n"
+            "Анкета (10 признаков Give Me Some Credit):\n"
+            f"- RevolvingUtilizationOfUnsecuredLines (доля использования кредитных линий): {f.RevolvingUtilizationOfUnsecuredLines}\n"
+            f"- age (возраст): {f.age}\n"
+            f"- NumberOfTime30_59DaysPastDueNotWorse (просрочки 30–59 дней): {f.NumberOfTime30_59DaysPastDueNotWorse}\n"
+            f"- DebtRatio (долговая нагрузка): {f.DebtRatio}\n"
+            f"- MonthlyIncome (ежемесячный доход): {f.MonthlyIncome}\n"
+            f"- NumberOfOpenCreditLinesAndLoans (открытые кредиты и линии): {f.NumberOfOpenCreditLinesAndLoans}\n"
+            f"- NumberOfTimes90DaysLate (просрочки 90+ дней): {f.NumberOfTimes90DaysLate}\n"
+            f"- NumberRealEstateLoansOrLines (кредиты под недвижимость): {f.NumberRealEstateLoansOrLines}\n"
+            f"- NumberOfTime60_89DaysPastDueNotWorse (просрочки 60–89 дней): {f.NumberOfTime60_89DaysPastDueNotWorse}\n"
+            f"- NumberOfDependents (иждивенцы): {f.NumberOfDependents}\n\n"
+                        "Верни СТРОГО JSON без markdown-обёртки:\n"
+            '{"summary": "краткий вывод 1–2 предложения", '
+            '"advice": [{"title": "короткий заголовок", "text": "что сделать", '
+            '"impact": "high|medium|low"}]}\n'
+            "Дай 3–5 пунктов, конкретных и выполнимых. Язык — русский.\n"
+            "ВАЖНО: в тексте совета и summary НЕ используй технические имена колонок "
+            "(RevolvingUtilizationOfUnsecuredLines, NumberOfTime30_59DaysPastDueNotWorse и т.п.). "
+            "Называй показатели по-человечески: «доля использования кредитных линий», "
+            "«просрочки 30–59 дней», «долговая нагрузка», «ежемесячный доход», "
+            "«открытые кредиты и линии», «просрочки 90+ дней», «кредиты под недвижимость», "
+            "«просрочки 60–89 дней», «иждивенцы», «возраст»."
+        )
 
-    def close(self):
-        self.client.close()
+    # ---- Парсинг ответа ----
+
+    @staticmethod
+    def _extract_json(text: str) -> dict:
+        text = text.strip()
+        text = re.sub(r"^```(?:json)?\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            pass
+        m = re.search(r"\{.*\}", text, re.DOTALL)
+        if m:
+            return json.loads(m.group(0))
+        raise ValueError(f"Не удалось разобрать JSON из ответа GigaChat: {text[:300]}")
+
+    # ---- Публичный метод ----
+
+    def advise(self, features: GMSCFeatures) -> AdvisorResponse:
+        chat = Chat(
+            messages=[
+                Messages(
+                    role=MessagesRole.SYSTEM,
+                    content="Ты — эксперт по кредитному скорингу. Отвечай только JSON.",
+                ),
+                Messages(
+                    role=MessagesRole.USER,
+                    content=self._build_prompt(features),
+                ),
+            ],
+            temperature=0.3,
+            max_tokens=1200,
+        )
+
+        response = self._client.chat(chat)
+        content = response.choices[0].message.content
+
+        parsed = self._extract_json(content)
+        summary = str(parsed.get("summary") or "").strip()
+        raw_items = parsed.get("advice") or parsed.get("recommendations") or []
+
+        items: List[AdviceItem] = []
+        for it in raw_items:
+            if not isinstance(it, dict):
+                continue
+            items.append(AdviceItem(
+                title=str(it.get("title") or it.get("name") or "").strip() or "Рекомендация",
+                text=str(it.get("text") or it.get("description") or "").strip(),
+                impact=str(it.get("impact") or it.get("priority") or "medium").lower(),
+            ))
+
+        if not summary and not items:
+            raise RuntimeError(f"GigaChat вернул пустой ответ: {content[:300]}")
+
+        return AdvisorResponse(summary=summary, advice=items, model=self._model)

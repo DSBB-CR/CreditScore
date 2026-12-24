@@ -208,6 +208,7 @@ code {
   gap: 8px;
   font-size: 13px;
   margin-bottom: 5px;
+  white-space: nowrap;
 }
 
 .field .idx {
@@ -527,4 +528,153 @@ code {
   .layout, .footer { padding: 0 16px; }
   .fields { grid-template-columns: 1fr; }
   .chart-row, .chart-axis { grid-template-columns: 110px 1fr 56px; }
+}
+
+
+/* ---------------- Советы LLM (GigaChat) ---------------- */
+
+.advice-card { animation: rise .45s ease both; }
+
+.advice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.advice-head h3 { margin: 0; }
+
+.badge-ai {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .6px;
+  text-transform: uppercase;
+  padding: 4px 9px;
+  border-radius: 999px;
+  color: #0a1120;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+}
+
+.advice-empty p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-faint);
+  max-width: 560px;
+}
+
+.advice-loading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--text-dim);
+  padding: 6px 0;
+}
+.advice-loading .spinner {
+  width: 20px; height: 20px;
+  border-color: rgba(56, 189, 248, .25);
+  border-top-color: var(--accent);
+}
+
+.advice-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.advice-summary {
+  font-size: 14px;
+  color: var(--text);
+  line-height: 1.55;
+  padding: 12px 14px;
+  border-left: 3px solid var(--accent);
+  background: rgba(56, 189, 248, .06);
+  border-radius: 0 10px 10px 0;
+}
+
+.advice-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.advice-item {
+  display: flex;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+}
+
+.advice-item .advice-num {
+  flex: none;
+  width: 22px; height: 22px;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: var(--mono);
+  color: #0a1120;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  border-radius: 50%;
+}
+
+.advice-item .advice-body { flex: 1; min-width: 0; }
+.advice-item .advice-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 3px;
+}
+.advice-item .advice-text {
+  font-size: 12.5px;
+  color: var(--text-dim);
+  line-height: 1.5;
+}
+.advice-item .advice-impact {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .5px;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--text-faint);
+}
+.advice-item .advice-impact.impact-high {
+  color: var(--bad);
+  border-color: rgba(248, 113, 113, .4);
+  background: rgba(248, 113, 113, .08);
+}
+.advice-item .advice-impact.impact-medium {
+  color: var(--warn);
+  border-color: rgba(251, 191, 36, .4);
+  background: rgba(251, 191, 36, .08);
+}
+.advice-item .advice-impact.impact-low {
+  color: var(--good);
+  border-color: rgba(52, 211, 153, .4);
+  background: rgba(52, 211, 153, .08);
+}
+
+.advice-error {
+  font-size: 13px;
+  color: var(--bad);
+  background: rgba(248, 113, 113, .08);
+  border: 1px solid rgba(248, 113, 113, .3);
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+
+.advice-disclaimer {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-faint);
 }

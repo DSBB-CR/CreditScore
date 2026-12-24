@@ -47,12 +47,6 @@
     <section class="card form-card" aria-labelledby="form-title">
       <div class="card-head">
         <h2 id="form-title">Заявка на кредит</h2>
-        <div class="presets" role="group" aria-label="Примеры заявок">
-          <button type="button" class="preset-btn" data-preset="good">Надёжный</button>
-          <button type="button" class="preset-btn" data-preset="borderline">Пограничный</button>
-          <button type="button" class="preset-btn" data-preset="risky">Рискованный</button>
-          <button type="button" class="preset-btn" data-preset="random" title="Случайная заявка">🎲</button>
-        </div>
       </div>
 
       <form id="application-form" autocomplete="off">
@@ -105,10 +99,23 @@
           <p class="chart-note">Пунктир — порог решения 0.5. Правее порога → отказ.</p>
         </div>
 
-        <details class="card json-card">
-          <summary>JSON запроса и ответов API</summary>
-          <pre id="json-dump"></pre>
-        </details>
+        <div class="card advice-card">
+          <div class="advice-head">
+            <h3>Советы по улучшению кредитного рейтинга</h3>
+            <span id="advice-badge" class="badge badge-ai hidden">GigaChat</span>
+          </div>
+          <div id="advice-empty" class="advice-empty">
+            <p>После оценки заявки здесь появятся персональные рекомендации:
+               какие признаки сильнее всего влияют на риск и что изменить,
+               чтобы повысить шансы на одобрение.</p>
+          </div>
+          <div id="advice-loading" class="advice-loading hidden">
+            <span class="spinner"></span>
+            <span>Нейросеть готовит рекомендации…</span>
+          </div>
+          <div id="advice-content" class="advice-content hidden"></div>
+          <div id="advice-error" class="advice-error hidden"></div>
+        </div>
       </div>
 
     </section>
@@ -117,11 +124,6 @@
   <footer class="footer">
     <h3>Зарегистрированные модели</h3>
     <div id="model-info" class="model-info"></div>
-    <p class="footer-note">
-      Данные: Kaggle «Give Me Some Credit» (<code>cs-training.csv</code>). Целевая переменная —
-      <code>SeriousDlqin2yrs</code> (просрочка 90+ дней за 2 года). Порядок признаков в запросе
-      совпадает с порядком колонок CSV без целевой переменной.
-    </p>
   </footer>
 
   <script src="app.js"></script>
