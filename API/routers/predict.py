@@ -12,6 +12,12 @@ from API.schemas.predict import (
 )
 from API.services.model_registry import available_models, get_model
 
+from ..ai.llm_server import GMSCFeatures, CreditAdvisorService, AdvisorResponse
+
+router = APIRouter(prefix="/api", tags=["advisor"])
+
+_advisor = CreditAdvisorService()
+
 router = APIRouter(prefix="/predict", tags=["predict"])
 
 
@@ -25,6 +31,15 @@ def _load_model(model_name: str):
         return get_model(model_name)
     except Exception as exc:  # pragma: no cover - ошибки загрузки
         raise HTTPException(status_code=500, detail=f"Ошибка загрузки модели: {exc}") from exc
+
+
+@router.post("/advise", response_model=AdvisorResponse)
+async def advise_credit(features: GMSCFeatures):
+    """Получить рекомендации по улучшению кредитного рейтинга"""
+    try:
+        return _advisor.advise(features)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"GigaChat error: {e}")
 
 
 @router.post("/{model_name}", response_model=PredictionResult, summary="Предсказание по одной записи")
