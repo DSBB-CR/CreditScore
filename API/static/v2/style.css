@@ -498,9 +498,6 @@ code {
   text-transform: uppercase;
 }
 
-/* Под гейджем — полоска прогресса, которую строим из stroke-dashoffset? Нет.
-   Проще: показываем полосу через ::before по ширине = data-target? Нельзя.
-   Оставляем только число + подпись — этого достаточно. */
 
 .mc-risk { grid-area: risk; font-size: 11.5px; color: var(--ink-2); }
 .mc-meta { grid-area: meta; font-size: 10.5px; color: var(--ink-3); text-align: right; font-variant-numeric: tabular-nums; }

@@ -283,7 +283,7 @@ function gaugeHTML(p) {
       </svg>
       <div class="g-center">
         <span class="g-num" style="color:${color}">${fmtPct(p)}</span>
-        <span class="g-lbl">P дефолта</span>
+        <span class="g-lbl">Вероятность дефолта</span>
       </div>
     </div>`;
 }
@@ -366,7 +366,7 @@ function renderSummary(results) {
     </div>
     <div class="summary-avg">
       <div class="num" style="color:${riskColor(avg)}">${fmtPct(avg)}</div>
-      <div class="lbl">средняя P(дефолта)</div>
+      <div class="lbl">средняя вероятность дефолта</div>
     </div>`;
 }
 
