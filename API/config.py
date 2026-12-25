@@ -15,7 +15,7 @@ ARTIFACTS_DIR = BASE_DIR / "API" / "artifacts"
 BUNDLES_DIR = ARTIFACTS_DIR / "bundles"
 
 # Данные для обучения (используются для демо-загрузки моделей)
-TRAIN_CSV = MODELS_DIR / "GiveMeSomeCredit" / "cs-training.csv"
+TRAIN_CSV = MODELS_DIR / "data" / "GiveMeSomeCredit" / "cs-training.csv"
 
 # Число признаков, которое ожидают модели (после обработки в training.py)
 N_FEATURES = 10

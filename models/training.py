@@ -127,7 +127,7 @@ def predict_proba(model, X, device="cpu"):
 
 
 def training_all_models():
-    X_train, X_val, y_train, y_val, _, _ = load_and_prepare("models/GiveMeSomeCredit/cs-training.csv")
+    X_train, X_val, y_train, y_val, _, _ = load_and_prepare("models/data/GiveMeSomeCredit/cs-training.csv")
 
     train_model_alg(X_train, y_train, X_val, y_val)
     
