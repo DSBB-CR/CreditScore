@@ -55,7 +55,7 @@ app.include_router(predict.advisor_router)
 # Веб-интерфейс (папка API/static: index.html, style.css, app.js)
 # ---------------------------------------------------------------------------
 
-STATIC_DIR = BASE_DIR / "API" / "static"
+STATIC_DIR = BASE_DIR / "API" / "static" / "v2"
 
 
 @app.get("/", tags=["health"], summary="Веб-интерфейс (редирект на /ui)", include_in_schema=False)

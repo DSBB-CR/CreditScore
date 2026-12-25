@@ -95,7 +95,7 @@ class CreditAdvisorService:
     def __init__(self) -> None:
         self._credentials = _get_credentials()
         self._scope = os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS")
-        self._model = os.getenv("GIGACHAT_MODEL", "GigaChat-2-lite")
+        self._model = os.getenv("GIGACHAT_MODEL", "GigaChat-2")
         self._timeout = float(os.getenv("GIGACHAT_TIMEOUT", "120"))
         self._verify = _env_bool("GIGACHAT_VERIFY_SSL_CERTS", default=False)
 
@@ -126,11 +126,11 @@ class CreditAdvisorService:
             f"- NumberOfTime60_89DaysPastDueNotWorse (просрочки 60–89 дней): {f.NumberOfTime60_89DaysPastDueNotWorse}\n"
             f"- NumberOfDependents (иждивенцы): {f.NumberOfDependents}\n\n"
                         "Верни СТРОГО JSON без markdown-обёртки:\n"
-            '{"summary": "краткий вывод 1–2 предложения", '
+            '{"summary": "краткий вывод 1–2 предложения если кредитный рейтинг хороший так и скажи", '
             '"advice": [{"title": "короткий заголовок", "text": "что сделать", '
             '"impact": "high|medium|low"}]}\n'
             "Дай 3–5 пунктов, конкретных и выполнимых. Язык — русский.\n"
-            "ВАЖНО: в тексте совета и summary НЕ используй технические имена колонок "
+            "ВАЖНО: в тексте совета и summary НЕ используй технические имена колонок, и нельзя улучшить возраст заёмщика и не трогай иждивенцов"
             "(RevolvingUtilizationOfUnsecuredLines, NumberOfTime30_59DaysPastDueNotWorse и т.п.). "
             "Называй показатели по-человечески: «доля использования кредитных линий», "
             "«просрочки 30–59 дней», «долговая нагрузка», «ежемесячный доход», "

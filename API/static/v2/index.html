@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Кредитный скоринг</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23c2410c'/%3E%3Cpath d='M9 20l4-6 4 3 6-8' stroke='white' stroke-width='2.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style_dark.css">
+</head>
+<body>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">КС</div>
+      <div class="brand-text">
+        <h1>Кредитный скоринг</h1>
+        <p>Give Me Some Credit · FastAPI</p>
+      </div>
+    </div>
+    <div class="topbar-status">
+      <span id="demo-badge" class="badge badge-demo hidden" title="Модели заменены заглушками">демо</span>
+      <span id="api-status" class="pill pill-checking"><span class="dot"></span>API: проверка…</span>
+      <a class="pill pill-link" href="/docs" target="_blank" rel="noopener">Swagger ↗</a>
+    </div>
+  </header>
+
+  <div id="demo-banner" class="banner hidden">
+    <strong>Демо-режим.</strong> Запущен <code>preview_server.py</code>: API и валидация настоящие,
+    но вместо обученных моделей — заглушки.
+  </div>
+
+  <main class="board">
+
+    <!-- ============ Колонка 1: форма ============ -->
+    <section class="col col-form card" aria-labelledby="form-title">
+      <div class="col-head">
+        <span class="col-num">01</span>
+        <h2 id="form-title">Заявка</h2>
+      </div>
+
+      <form id="application-form" autocomplete="off">
+        <div id="form-groups"><!-- рендерит app.js --></div>
+
+        <div class="models-block">
+          <div class="models-head">
+            <h3>Модели</h3>
+            <span id="model-warning" class="model-warning hidden">Выбери хотя бы одну</span>
+          </div>
+          <div id="model-chips" class="model-chips">
+            <div class="chips-loading">Загружаем список моделей…</div>
+          </div>
+        </div>
+
+        <button id="submit-btn" class="submit-btn" type="submit">
+          <span class="submit-label">Оценить заявку</span>
+        </button>
+        <p class="submit-hint">Порог: <code>p ≥ 0.5</code> → дефолт (отказ).</p>
+      </form>
+    </section>
+
+
+    <section class="col col-verdict">
+
+      <div id="results-empty" class="card empty-card">
+        <div class="empty-mark">?</div>
+        <h2>Здесь появится решение</h2>
+        <p>Заполни анкету слева и нажми «Оценить заявку».</p>
+      </div>
+
+      <div id="results" class="hidden">
+        <div id="summary-card" class="card summary-card"></div>
+
+        <div class="card chart-card">
+          <div class="chart-head">
+            <h3>Вероятность дефолта</h3>
+            <span class="chart-note">пунктир — порог 0.5</span>
+          </div>
+          <div id="chart"></div>
+        </div>
+
+        <div class="card advice-card">
+          <div class="col-head">
+            <span class="col-num">03</span>
+            <h3>Советы</h3>
+            <span id="advice-badge" class="badge badge-ai hidden">GigaChat</span>
+          </div>
+          <div id="advice-empty" class="advice-empty">
+            <p>После оценки здесь появятся персональные рекомендации от GigaChat.</p>
+          </div>
+          <div id="advice-loading" class="advice-loading hidden">
+            <span class="spinner"></span>
+            <span>Нейросеть готовит рекомендации…</span>
+          </div>
+          <div id="advice-content" class="advice-content hidden"></div>
+          <div id="advice-error" class="advice-error hidden"></div>
+        </div>
+      </div>
+
+    </section>
+
+
+    <section class="col col-side">
+
+      <div class="card models-card">
+        <div class="col-head">
+          <span class="col-num">02</span>
+          <h3>Модели</h3>
+        </div>
+        <div id="model-cards" class="model-cards"></div>
+        <p class="side-note">Появятся после оценки заявки.</p>
+      </div>
+
+    </section>
+
+  </main>
+
+  <footer class="footer">
+    <h3>Зарегистрированные модели</h3>
+    <div id="model-info" class="model-info"></div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

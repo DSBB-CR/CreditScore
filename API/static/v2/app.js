@@ -205,6 +205,13 @@ function renderModelInfo() {
     </div>`).join("");
 }
 
+function animateWithin(root) {
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    root.querySelectorAll(".g-fill").forEach((el) => { el.style.strokeDashoffset = el.dataset.target; });
+    root.querySelectorAll(".bar-fill").forEach((el) => { el.style.width = el.dataset.w + "%"; });
+  }));
+}
+
 /* ---------------- Статус API / демо ---------------- */
 
 async function checkHealth() {
